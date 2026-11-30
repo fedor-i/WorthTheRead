@@ -764,6 +764,13 @@ def plan_search(question: str, answers: dict = None) -> dict:
     return out
 
 
+# Copy each tool's "Args:" text into its input schema (what clients read) and report
+# this package's version rather than the MCP SDK's.
+from . import tooldocs as _tooldocs  # noqa: E402
+
+_tooldocs.describe(mcp, _tooldocs.package_version())
+
+
 def main():
     mcp.run()
 

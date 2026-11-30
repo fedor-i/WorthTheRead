@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "worth-your-read"
-version = "0.1.0"
+version = "0.2.0"
 description = "MCP tool that verifies scientific claims against a paper's actual results"
 readme = "README.md"
 requires-python = ">=3.10"

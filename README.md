@@ -1,5 +1,12 @@
 # Worth Your Read
 
+<!-- mcp-name: io.github.fedor-i/worth-your-read -->
+
+[![CI](https://github.com/fedor-i/WorthTheRead/actions/workflows/ci.yml/badge.svg)](https://github.com/fedor-i/WorthTheRead/actions/workflows/ci.yml)
+[![PyPI](https://img.shields.io/pypi/v/worth-your-read.svg)](https://pypi.org/project/worth-your-read/)
+[![MCP Registry](https://img.shields.io/badge/MCP_Registry-io.github.fedor--i%2Fworth--your--read-5b4bdb.svg)](https://registry.modelcontextprotocol.io/v0/servers?search=io.github.fedor-i/worth-your-read)
+[![Website](https://img.shields.io/badge/try_it-in_your_browser-0d9488.svg)](https://fedor-i.github.io/WorthTheRead/)
+
 Worth Your Read answers research questions from your own papers and shows where
 every sentence comes from. Ask one question across a Zotero collection: each
 paper is read on its own, every quote is checked against that paper's text, and
@@ -42,10 +49,16 @@ before it shows them to you.
 
 ### Quick install
 
-Install straight from GitHub — no clone needed:
+One click: [![Install in VS Code](https://img.shields.io/badge/VS_Code-Install_Worth_Your_Read-0098FF?logo=visualstudiocode&logoColor=white)](https://insiders.vscode.dev/redirect/mcp/install?name=worth-your-read&config=%7B%22command%22%3A%22uvx%22%2C%22args%22%3A%5B%22worth-your-read%22%5D%7D)
+[![Add to Cursor](https://cursor.com/deeplink/mcp-install-dark.svg)](https://cursor.com/en/install-mcp?name=worth-your-read&config=eyJjb21tYW5kIjoidXZ4IiwiYXJncyI6WyJ3b3J0aC15b3VyLXJlYWQiXX0=)
+— or in Claude Code: `claude mcp add worth-your-read -- uvx worth-your-read`.
+These need [uv](https://docs.astral.sh/uv/). In clients that support MCP sampling
+the judge runs on the client's own model, so **no API key is needed**.
+
+To install it yourself instead:
 
 ```bash
-pip install "git+https://github.com/fedor-i/WorthTheRead.git"
+pipx install worth-your-read        # or: uv tool install worth-your-read
 ```
 
 That installs the `worth-your-read` command (the MCP server). Then wire it into
