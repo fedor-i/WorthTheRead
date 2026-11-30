@@ -50,6 +50,32 @@ jobs:
       - name: Publish to PyPI
         uses: pypa/gh-action-pypi-publish@release/v1
 
+  # The Zotero plugin, built and attached to the release as worth-your-read-<version>.xpi,
+  # so users install it without cloning (zotero-plugin/README.md, "Install").
+  zotero-xpi:
+    if: github.event_name == 'release'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write   # upload the .xpi to this release
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build the .xpi
+        id: xpi
+        working-directory: zotero-plugin
+        run: |
+          set -euo pipefail
+          v="$(jq -r .version manifest.json)"
+          if [ "${GITHUB_REF_NAME#v}" != "$v" ]; then
+            echo "::error::release tag $GITHUB_REF_NAME doesn't match the plugin's manifest version $v"; exit 1
+          fi
+          mkdir -p build
+          zip -r "build/worth-your-read-$v.xpi" manifest.json bootstrap.js prefs.js locale content -x "content/selftest.js"
+          echo "file=zotero-plugin/build/worth-your-read-$v.xpi" >> "$GITHUB_OUTPUT"
+      - name: Attach it to the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release upload "$GITHUB_REF_NAME" "${{ steps.xpi.outputs.file }}" --clobber
+
   # List this version in the official MCP Registry. The registry proves we own the
   # PyPI package by finding "mcp-name: io.github.fedor-i/worth-your-read" in its PyPI
   # description (the README), so this runs after PyPI has the release. Sign-in is

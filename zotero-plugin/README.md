@@ -118,14 +118,16 @@ For a sentence that isn't supported you can:
 
 ## Install
 
-1. Install the sidecar once, from the project folder:
+1. Install the sidecar once:
    ```bash
-   pipx install './worth_your_read[sidecar]'
+   pipx install "worth-your-read[sidecar]"      # or: uv tool install "worth-your-read[sidecar]"
    ```
-   (or `pip install -e './worth_your_read[sidecar]'` into a venv, then point
-   `extensions.wyr.sidecarCommand` at that venv's `bin/wyr-sidecar`).
-2. In Zotero: *Tools → Plugins → ⚙ → Install Plugin From File…* and choose
-   `build/worth-your-read-0.1.0.xpi`.
+   Either puts `wyr-sidecar` in `~/.local/bin`, where the plugin looks for it.
+   (From a clone: `pip install -e './worth_your_read[sidecar]'` into a venv, then point
+   `extensions.wyr.sidecarCommand` at that venv's `bin/wyr-sidecar`.)
+2. Download `worth-your-read-<version>.xpi` from the
+   [latest release](https://github.com/fedor-i/WorthTheRead/releases/latest), then in
+   Zotero: *Tools → Plugins → ⚙ → Install Plugin From File…* and choose it.
 3. Install [Ollama](https://ollama.com) and the model: `ollama pull gemma4:26b`.
    With less memory use `gemma4:e4b` instead (set `extensions.wyr.model`) and
    also run `ollama pull nomic-embed-text`.
@@ -139,9 +141,10 @@ you started `wyr-sidecar` by hand), the plugin uses that one and leaves it
 alone. Its output goes to `sidecar.log` in the data directory. (macOS/Linux;
 on Windows start `wyr-sidecar` yourself.)
 
-Build the `.xpi` from this folder:
+Each GitHub Release attaches a built `.xpi` (see `.github/workflows/publish.yml`).
+To build one yourself, from this folder (the version is the one in `manifest.json`):
 ```bash
-zip -r build/worth-your-read-0.1.0.xpi manifest.json bootstrap.js prefs.js locale content -x "content/selftest.js"
+zip -r build/worth-your-read-0.2.0.xpi manifest.json bootstrap.js prefs.js locale content -x "content/selftest.js"
 ```
 
 ## Settings (Config Editor)

@@ -54,3 +54,14 @@ def test_mcp_registry_entry_matches_the_package():
     assert entry["version"] == entry["packages"][0]["version"] == version
     assert entry["packages"][0]["identifier"] == "worth-your-read"
     assert f"mcp-name: {entry['name']}" in (root / "README.md").read_text()
+
+
+def test_zotero_plugin_version_follows_the_package():
+    """The release workflow builds worth-your-read-<version>.xpi from the manifest and
+    refuses a tag that doesn't match it."""
+    import json
+    import re
+    from pathlib import Path
+    root = Path(__file__).resolve().parent.parent
+    version = re.search(r'^version = "([^"]+)"', (root / "pyproject.toml").read_text(), re.M).group(1)
+    assert json.loads((root / "zotero-plugin" / "manifest.json").read_text())["version"] == version
