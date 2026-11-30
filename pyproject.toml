@@ -29,7 +29,11 @@ wyr-sidecar = "worth_your_read.sidecar:main"
 # The repo root IS the package body (files live at the top level), so map the
 # package name onto "." rather than restructuring the repo.
 [tool.setuptools]
-packages = ["worth_your_read"]
+packages = ["worth_your_read", "worth_your_read.web"]
 
 [tool.setuptools.package-dir]
 worth_your_read = "."
+"worth_your_read.web" = "web"
+
+[tool.setuptools.package-data]
+"worth_your_read.web" = ["static/*"]
