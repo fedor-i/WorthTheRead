@@ -478,6 +478,9 @@ def pdf_links(references: list) -> dict:
     landing pages) and whether it is retracted. To add the papers to Zotero
     with their PDFs, Zotero's "Add Item by Identifier" with the DOIs does it
     in one step.
+
+    Args:
+        references: the papers, each a DOI, PMID, PMCID or URL (at most 25).
     """
     refs = [str(x).strip() for x in (references or []) if str(x).strip()][:25]
     with ThreadPoolExecutor(max_workers=4) as ex:
