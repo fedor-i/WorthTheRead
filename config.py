@@ -27,6 +27,12 @@ AWS_PROFILE = os.environ.get("WYR_AWS_PROFILE", "").strip()
 #   aws bedrock list-foundation-models --by-provider anthropic
 BEDROCK_MODEL = os.environ.get("WYR_BEDROCK_MODEL", "").strip()
 
+# Model for deep search's relevance screening (titles + abstracts scored 0-3),
+# an easy task worth a cheaper model: an API model id, a Bedrock
+# inference-profile id when on Bedrock, or "ollama:<name>" for a local model
+# (e.g. ollama:gemma4:e4b) while the judge stays on Claude. Empty = the judge's model.
+SCREEN_MODEL = os.environ.get("WYR_SCREEN_MODEL", "").strip()
+
 # --- Local judge via Ollama (optional) -------------------------------------
 # When WYR_USE_OLLAMA is truthy, the judge runs on a LOCAL Ollama model instead
 # of Claude. The Python quote-verification guard (judge.finalize) is identical

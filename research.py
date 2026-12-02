@@ -156,7 +156,8 @@ def model_screen(question: str, papers: list) -> dict:
     from .answer import _complete
     lines = [f"{i + 1}. {p['title']} ({p.get('year') or 'n.d.'}) — {p['abstract'][:280]}"
              for i, p in enumerate(papers)]
-    raw = _complete(_SCREEN_SYSTEM, f"RESEARCH QUESTION:\n{question}\n\nPAPERS:\n" + "\n".join(lines))
+    raw = _complete(_SCREEN_SYSTEM, f"RESEARCH QUESTION:\n{question}\n\nPAPERS:\n" + "\n".join(lines),
+                    model=config.SCREEN_MODEL)
     m = re.search(r"\{.*\}", raw or "", re.S)
     scores = json.loads(m.group(0)).get("scores", {}) if m else {}
     out = {}

@@ -39,12 +39,16 @@ SUMMARY_QUESTION = (
     "the limitations the authors state.")
 
 
-def _complete(system: str, user: str, max_tokens: int = 1500) -> str:
+def _complete(system: str, user: str, max_tokens: int = 1500, model: str = "") -> str:
     """One completion on the configured backend: local Ollama, else the
-    Anthropic API / Bedrock."""
+    Anthropic API / Bedrock. `model` overrides the configured model;
+    "ollama:<name>" sends just this call to that local Ollama model."""
+    if model.startswith("ollama:"):
+        return _judge._ollama_chat(system, user, num_predict=max_tokens, model=model[7:])
     if config.USE_OLLAMA:
         return _judge._ollama_chat(system, user, num_predict=max_tokens)
-    client, model = _judge._client_and_model()
+    client, default = _judge._client_and_model()
+    model = model or default
     msg = client.messages.create(
         model=model, max_tokens=max_tokens, system=system, temperature=0,
         messages=[{"role": "user", "content": user}])

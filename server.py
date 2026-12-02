@@ -60,7 +60,10 @@ mcp = FastMCP("worth-your-read", instructions=(
     "6. ask_papers(question, references) answers a question from several "
     "papers, each finding quoted and checked word for word (slow).\n"
     "7. pdf_links(references) returns open-access PDF links for papers "
-    "(links only, nothing downloaded)."))
+    "(links only, nothing downloaded).\n"
+    "8. deep_search(question) snowballs the citation graph for a thorough "
+    "literature search, screening each round with the model (slow, minutes); "
+    "find_sources is the quick, model-free search."))
 
 
 async def _sample(ctx, system: str, user: str, max_tokens: int) -> str:
@@ -413,9 +416,9 @@ async def _strengthen(claim: str, existing: list, want: int, ctx) -> list:
 def find_sources(query: str, limit: int = 3, scope: str = "",
                  peer_reviewed_only: bool = False, iterative: bool = True,
                  ctx: Context = None) -> dict:
-    """Discover real papers for a query across OpenAlex, Crossref & Europe PMC.
+    """Discover papers across OpenAlex, Crossref, Europe PMC and Semantic Scholar.
 
-    Round 1 fans out to all three (keyless), dedupes by DOI, and trust-ranks the
+    Round 1 fans out to all four (keyless), dedupes by DOI, and trust-ranks the
     candidates by a pure function of explicit signals — provider agreement,
     query-match rank, citations, recency, open access, evidence tier. Round 2
     (iterative=True) follows the citation trail of the strongest hits — the
@@ -491,6 +494,51 @@ def pdf_links(references: list) -> dict:
             "card": _render.pdf_links_card(out)}
 
 
+_DEEP_KEEP = ("doi", "title", "year", "relevance", "cited_core", "round", "support",
+              "cited_by", "is_oa", "type")
+
+
+@mcp.tool()
+async def deep_search(question: str, seed_dois: list = None, max_rounds: int = 8,
+                      max_papers: int = 100) -> dict:
+    """Deep literature search: snowball the citation graph from a question.
+
+    Finds seed papers for the question in OpenAlex, then each round follows the
+    references of, and the papers citing, every paper accepted in the last
+    round; screens the new ones for relevance (keyword coverage, then the
+    model scoring each title + abstract 0-3 against the question) and accepts
+    the relevant ones, until a round finds nothing new or a cap is hit. Weaker
+    matches are followed only one citation hop from a direct hit, so the
+    search stays on the question. Same engine as the Zotero plugin's Research.
+
+    Slow (minutes) and makes a screening model call per batch each round, on
+    the server's backend (WYR_SCREEN_MODEL picks a cheaper model for it).
+    Results are grouped: relevance 3 = directly on the question, 2 =
+    supporting evidence, cited_core = cited by many accepted papers. Feed the
+    DOIs to verify_claim, ask_papers or pdf_links.
+
+    Args:
+        question: the research question.
+        seed_dois: start from these papers instead of a search ("find similar").
+        max_rounds: stop after this many citation rounds.
+        max_papers: stop once this many relevant papers are accepted.
+    """
+    try:
+        res = await asyncio.to_thread(
+            _research.snowball, question, seed_dois=list(seed_dois or []),
+            max_rounds=max(1, min(int(max_rounds), 8)),
+            max_papers=max(1, min(int(max_papers), 200)))
+    except Exception as e:
+        msg = f"Deep search failed: {type(e).__name__}: {e}"
+        return {"question": question, "error": msg, "summary": msg, "card": msg}
+    papers = [{k: p.get(k) for k in _DEEP_KEEP} for p in res["papers"]]
+    out = {"question": question, "count": len(papers), "stopped": res["stopped"],
+           "rounds": max(0, len(res["rounds"]) - 1), "seen": res["seen"],
+           "papers": papers, "summary": res["summary"]}
+    out["card"] = _render.deep_search_card(out)
+    return out
+
+
 @mcp.tool()
 async def revise_claim(claim: str, reference: str, expected_title: str = "",
                        max_rounds: int = 2, broaden: bool = True,
@@ -501,7 +549,7 @@ async def revise_claim(claim: str, reference: str, expected_title: str = "",
       - revise: if the claim is OVERSTATED or UNSUPPORTED, rewrite it to match
         what the evidence actually establishes and re-verify every reference.
       - broaden: discover up to `want` corroborating papers across OpenAlex,
-        Crossref & Europe PMC that aren't already cited and verify the claim
+        Crossref, Europe PMC and Semantic Scholar that aren't already cited and verify the claim
         against them — so a single-source claim becomes multi-source.
     It stops when the claim is supported by `want` independent sources (and
     needs no revision), when nothing changes, or at max_rounds.

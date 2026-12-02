@@ -1016,3 +1016,32 @@ def test_pdf_links_lists_links_and_marks_paywalled(monkeypatch):
     assert oa["pages"] == ["https://doi.org/10.1/oa", "https://pmc.ncbi.nlm.nih.gov/articles/PMC1/"]
     assert closed["pdf_urls"] == [] and bad["error"]
     assert render.NO_OA_PDF in out["card"] and "1 of 3" in out["summary"]
+
+
+def test_deep_search_trims_papers_and_groups_card(monkeypatch):
+    import asyncio
+    from worth_your_read import server
+    fake = {"papers": [
+        {"doi": "10.1/a", "title": "Direct", "year": 2020, "relevance": 3, "round": 1, "abstract": "x" * 900},
+        {"doi": "10.1/b", "title": "Support", "year": 2019, "relevance": 2, "round": 2},
+        {"doi": "10.1/c", "title": "Core", "year": 2001, "relevance": 3, "cited_core": True, "round": 2}],
+        "rounds": [{}, {}, {}], "stopped": "exhausted", "seen": 40,
+        "summary": "3 relevant papers over 2 round(s). Search exhausted."}
+    seen = {}
+    monkeypatch.setattr(server._research, "snowball",
+                        lambda q, **kw: seen.update(kw) or fake)
+    out = asyncio.run(server.deep_search("q?", max_rounds=50, max_papers=9999))
+    assert seen["max_rounds"] == 8 and seen["max_papers"] == 200
+    assert out["count"] == 3 and out["rounds"] == 2 and "abstract" not in out["papers"][0]
+    card = out["card"]
+    assert card.index("Directly on the question") < card.index("- Direct (") < card.index("Supporting evidence")
+    assert "Cited core" in card and "Your seed papers" not in card
+
+
+def test_complete_sends_ollama_prefixed_model_to_ollama(monkeypatch):
+    calls = []
+    monkeypatch.setattr(answer._judge, "_ollama_chat",
+                        lambda s, u, num_predict=None, model="": calls.append(model) or "{}")
+    monkeypatch.setattr(answer.config, "USE_OLLAMA", False)
+    assert answer._complete("sys", "user", model="ollama:gemma4:26b") == "{}"
+    assert calls == ["gemma4:26b"]

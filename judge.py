@@ -606,7 +606,7 @@ def _client_and_model():
 # --- local backend: Ollama (same prompt, same guard) -----------------------
 
 def _ollama_chat(system: str, user: str, json_mode: bool = True,
-                 num_predict: int = None) -> str:
+                 num_predict: int = None, model: str = "") -> str:
     """Call a local Ollama model's /api/chat and return the message content.
 
     `think: false` is the default for gemma "thinking" models: with thinking
@@ -619,7 +619,7 @@ def _ollama_chat(system: str, user: str, json_mode: bool = True,
     step = _step()
     think = config.OLLAMA_THINK or step in config.OLLAMA_THINK_STEPS
     body = {
-        "model": config.OLLAMA_MODEL,
+        "model": model or config.OLLAMA_MODEL,
         "stream": False,
         "think": think,
         "options": {"temperature": 0, "seed": 0,     # the same input gives the same answer

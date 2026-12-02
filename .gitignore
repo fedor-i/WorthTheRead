@@ -29,3 +29,6 @@ benchmark/compare/judged/
 benchmark/reviews/papers/
 benchmark/reviews/answers/
 benchmark/reviews/scored/
+
+# Intermediate and example outputs, never committed
+scratch/

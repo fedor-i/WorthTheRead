@@ -10,6 +10,7 @@
 #   revisions[{claim,verdict,strength,support_count,total_refs}], references[] (discovered=True if found), verification
 #  suggest_sources: claim, checked, count, suggested[{doi,title,year,venue,verdict,confidence}]
 #  audit_paper: paper, section, available, note, counts, claims[{claim,verdict,verified_against,rationale,suggestion}]
+#  deep_search: question, count, stopped, rounds, seen, papers[{doi,title,year,relevance,cited_core,round,support,cited_by,is_oa,type}]
 #  pdf_links: count, found, papers[{reference,doi,pmcid,title,year,retracted,pdf_urls[],pages[],error}]
 #  find_sources: query, count, sources[]; plan_search: mode "clarify"|"plan"; ask_papers: question, overview,
 #   claims[{claim,status GROUNDED|UNGROUNDED,sources[{paper,quote,page}],against,unsourced_numbers}], papers[{n,label,used,abstract_only}], not_addressed
@@ -343,6 +344,32 @@ def pdf_links_card(r: dict) -> str:
             lines.append(f"   - {NO_OA_PDF}")
         for u in p.get("pages", []):
             lines.append(f"   - Page: {u}")
+    return "\n".join(lines)
+
+
+
+# --- deep_search -------------------------------------------------------------
+
+DEEP_GROUPS = (("Directly on the question", lambda p: p.get("relevance") == 3 and not p.get("cited_core")),
+               ("Supporting evidence (other populations, models, mechanisms)",
+                lambda p: p.get("relevance") == 2 and not p.get("cited_core")),
+               ("Cited core: referenced by many of the papers above", lambda p: p.get("cited_core")),
+               ("Your seed papers", lambda p: p.get("relevance") is None and not p.get("cited_core")))
+
+
+def deep_search_card(r: dict, per_group: int = 15) -> str:
+    lines = [f"**Deep search:** {r.get('question', '')}", "", r.get("summary", "")]
+    for name, keep in DEEP_GROUPS:
+        group = [p for p in r.get("papers", []) if keep(p)]
+        if not group:
+            continue
+        lines += ["", f"**{name}** ({len(group)})"]
+        for p in group[:per_group]:
+            meta = " · ".join(str(x) for x in (p.get("year"), f"round {p.get('round')}") if x is not None)
+            lines.append(f"- {p.get('title') or p.get('doi') or '?'} ({meta})"
+                         + (" · open access" if p.get("is_oa") else "") + _doi_md(p.get("doi")))
+        if len(group) > per_group:
+            lines.append(f"- …and {len(group) - per_group} more in `papers`")
     return "\n".join(lines)
 
 

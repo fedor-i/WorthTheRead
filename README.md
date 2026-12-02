@@ -95,7 +95,7 @@ and drop `WYR_USE_BEDROCK`.
   sources below your bar.
 - **`find_sources(query, limit=3, scope="", peer_reviewed_only=False,
   iterative=True)`** — discover real papers for a query across OpenAlex,
-  Crossref & Europe PMC in parallel, deduped by DOI and trust-ranked (provider
+  Crossref, Europe PMC (which covers PubMed) and Semantic Scholar in parallel, deduped by DOI and trust-ranked (provider
   agreement, query-match rank, citations, recency, open access, evidence tier).
   Iterative (round 2) follows the **citation trail** of the strongest hits —
   the works they reference plus OpenAlex related works — and folds in papers
@@ -119,6 +119,17 @@ and drop `WYR_USE_BEDROCK`.
   short answer.
   No references: `find_sources` picks them. Slow (a model call per paper), so
   it runs on the server's backend (API key, Bedrock or Ollama), not sampling.
+- **`deep_search(question, seed_dois=None, max_rounds=8, max_papers=100)`** —
+  the Zotero plugin's *Research* search: seeds from all four search providers,
+  then snowballs the citation graph (OpenAlex references and citing papers)
+  round by round, screening each new paper's title and abstract 0–3 against the
+  question, until a round finds nothing new or a cap is hit. Weaker matches are
+  followed only one hop from a direct hit. Returns papers grouped as directly
+  on the question / supporting evidence / cited core. Slow (minutes); screening
+  makes model calls, so set `WYR_SCREEN_MODEL` to run just that step on a
+  cheaper or local model: an API or Bedrock model id, or a local one such as
+  `ollama:gemma4:e4b` (scoring titles and abstracts is an easy task, so a small
+  model is enough). `find_sources` is the quick, model-free search.
 - **`pdf_links(references)`** — open-access PDF links for up to 25 papers
   (DOI / PMID / PMCID / URL), from OpenAlex, Semantic Scholar and Unpaywall
   (with `WYR_CONTACT_EMAIL`), plus each paper's DOI and PubMed Central page.
