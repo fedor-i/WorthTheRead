@@ -5,6 +5,8 @@ All network calls are best-effort: on failure we return what we have with a
 clear flag rather than raising, so verify_claim can still produce a verdict.
 """
 import re
+import time
+
 import requests
 
 from . import config
@@ -77,8 +79,12 @@ def _crossref(doi: str) -> dict:
     params = {}
     if config.CONTACT_EMAIL:
         params["mailto"] = config.CONTACT_EMAIL
-    r = requests.get(CROSSREF.format(doi=doi), params=params,
-                     headers=_headers(), timeout=config.HTTP_TIMEOUT)
+    for attempt in range(3):  # Crossref answers 429 under parallel load
+        r = requests.get(CROSSREF.format(doi=doi), params=params,
+                         headers=_headers(), timeout=config.HTTP_TIMEOUT)
+        if r.status_code not in (429, 502, 503) or attempt == 2:
+            break
+        time.sleep(1.5 * (attempt + 1))
     r.raise_for_status()
     return r.json().get("message", {})
 

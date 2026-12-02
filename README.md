@@ -106,6 +106,12 @@ and drop `WYR_USE_BEDROCK`.
   short answer.
   No references: `find_sources` picks them. Slow (a model call per paper), so
   it runs on the server's backend (API key, Bedrock or Ollama), not sampling.
+- **`pdf_links(references)`** — open-access PDF links for up to 25 papers
+  (DOI / PMID / PMCID / URL), from OpenAlex, Semantic Scholar and Unpaywall
+  (with `WYR_CONTACT_EMAIL`), plus each paper's DOI and PubMed Central page.
+  Links only: nothing is downloaded, and a paywalled paper says "no
+  open-access PDF found". No model call. To add papers to Zotero with their
+  PDFs, paste the DOIs into Zotero's *Add Item by Identifier* (the magic wand).
 
 ## How it works
 

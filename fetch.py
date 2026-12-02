@@ -405,9 +405,11 @@ def _pdf_to_text(content: bytes) -> str:
         return ""
 
 
-def _oa_pdf_urls(doi: str) -> list:
+def _oa_pdf_urls(doi: str, publisher_links: bool = True) -> list:
     """Open-access PDF URLs for a DOI, from OpenAlex, Crossref, Semantic Scholar,
-    and Unpaywall (email opt-in)."""
+    and Unpaywall (email opt-in). Crossref's publisher PDF links are often
+    paywalled (worth trying when fetching, wrong to show as open access), so
+    publisher_links=False leaves them out."""
     urls = []
     try:
         j = requests.get(OPENALEX_WORK.format(doi=doi),
@@ -421,7 +423,8 @@ def _oa_pdf_urls(doi: str) -> list:
         pass
     try:
         m = requests.get(CROSSREF_WORK.format(doi=doi), headers=_headers(),
-                         timeout=config.HTTP_TIMEOUT).json().get("message", {})
+                         timeout=config.HTTP_TIMEOUT).json().get("message", {}) \
+            if publisher_links else {}
         for lk in (m.get("link") or []):
             if "pdf" in (lk.get("content-type") or "").lower() and lk.get("URL"):
                 urls.append(lk["URL"])

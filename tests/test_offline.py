@@ -999,3 +999,20 @@ def test_labels_come_from_render_constants():
         assert label in text
     s = {"grade": "F", "overall_confidence": 0.0, "n_claims": 0, "counts": {}, "worth_your_read": []}
     assert render.NO_SOURCES in render.render_scorecard(s) and render.NO_SOURCES in render.scorecard_html(s)
+
+
+def test_pdf_links_lists_links_and_marks_paywalled(monkeypatch):
+    from worth_your_read import render, server
+    meta = {"10.1/oa": {"doi": "10.1/oa", "pmcid": "PMC1", "title": "Open", "year": 2020},
+            "10.1/closed": {"doi": "10.1/closed", "pmcid": None, "title": "Closed", "year": 2019},
+            "nonsense": {"doi": None, "error": "No DOI could be resolved"}}
+    monkeypatch.setattr(server._resolve, "resolve", lambda ref: meta[ref])
+    monkeypatch.setattr(server._fetch, "_oa_pdf_urls",
+                        lambda doi, publisher_links=True: ["https://x.org/a.pdf"] if doi == "10.1/oa" else [])
+    out = server.pdf_links(["10.1/oa", "10.1/closed", "nonsense", " "])
+    assert (out["count"], out["found"]) == (3, 1)
+    oa, closed, bad = out["papers"]
+    assert oa["pdf_urls"] == ["https://x.org/a.pdf"]
+    assert oa["pages"] == ["https://doi.org/10.1/oa", "https://pmc.ncbi.nlm.nih.gov/articles/PMC1/"]
+    assert closed["pdf_urls"] == [] and bad["error"]
+    assert render.NO_OA_PDF in out["card"] and "1 of 3" in out["summary"]

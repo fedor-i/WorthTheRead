@@ -23,6 +23,7 @@ Run (stdio):  python -m worth_your_read.server
 import asyncio
 import re
 from collections import Counter
+from concurrent.futures import ThreadPoolExecutor
 
 from mcp.server.fastmcp import Context, FastMCP
 from mcp.types import SamplingMessage, TextContent
@@ -57,7 +58,9 @@ mcp = FastMCP("worth-your-read", instructions=(
     "5. find_sources(query) discovers papers; plan_search scopes a question "
     "before verifying.\n"
     "6. ask_papers(question, references) answers a question from several "
-    "papers, each finding quoted and checked word for word (slow)."))
+    "papers, each finding quoted and checked word for word (slow).\n"
+    "7. pdf_links(references) returns open-access PDF links for papers "
+    "(links only, nothing downloaded)."))
 
 
 async def _sample(ctx, system: str, user: str, max_tokens: int) -> str:
@@ -449,6 +452,40 @@ def find_sources(query: str, limit: int = 3, scope: str = "",
     out = {"query": query, "count": len(sources), "sources": sources}
     return {"summary": _render.sources_summary(out), **out,
             "card": _render.sources_card(out)}
+
+
+def _pdf_links_one(reference: str) -> dict:
+    r = _resolve.resolve(reference)
+    doi, pmcid = r.get("doi"), r.get("pmcid")
+    pages = ([f"https://doi.org/{doi}"] if doi else []) + \
+        ([f"https://pmc.ncbi.nlm.nih.gov/articles/{pmcid}/"] if pmcid else [])
+    return {"reference": reference, "doi": doi, "pmcid": pmcid,
+            "title": r.get("title"), "year": r.get("year"),
+            "retracted": r.get("retracted", False),
+            "pdf_urls": _fetch._oa_pdf_urls(doi, publisher_links=False) if doi else [],
+            "pages": pages, "error": r.get("error")}
+
+
+@mcp.tool()
+def pdf_links(references: list) -> dict:
+    """Open-access PDF links for papers, so you or a reference manager can
+    download them. Nothing is downloaded here.
+
+    Each reference is a DOI, PMID, PMCID or URL. For each paper this returns
+    its title, `pdf_urls` (open-access PDF locations from OpenAlex,
+    Semantic Scholar and, if a contact email is set, Unpaywall; empty when the
+    paper is paywalled or not indexed), `pages` (the DOI and PubMed Central
+    landing pages) and whether it is retracted. To add the papers to Zotero
+    with their PDFs, Zotero's "Add Item by Identifier" with the DOIs does it
+    in one step.
+    """
+    refs = [str(x).strip() for x in (references or []) if str(x).strip()][:25]
+    with ThreadPoolExecutor(max_workers=4) as ex:
+        papers = list(ex.map(_pdf_links_one, refs))
+    out = {"count": len(papers), "found": sum(1 for p in papers if p["pdf_urls"]),
+           "papers": papers}
+    return {"summary": _render.pdf_links_summary(out), **out,
+            "card": _render.pdf_links_card(out)}
 
 
 @mcp.tool()

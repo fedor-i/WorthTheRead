@@ -10,10 +10,11 @@
 #   revisions[{claim,verdict,strength,support_count,total_refs}], references[] (discovered=True if found), verification
 #  suggest_sources: claim, checked, count, suggested[{doi,title,year,venue,verdict,confidence}]
 #  audit_paper: paper, section, available, note, counts, claims[{claim,verdict,verified_against,rationale,suggestion}]
+#  pdf_links: count, found, papers[{reference,doi,pmcid,title,year,retracted,pdf_urls[],pages[],error}]
 #  find_sources: query, count, sources[]; plan_search: mode "clarify"|"plan"; ask_papers: question, overview,
 #   claims[{claim,status GROUNDED|UNGROUNDED,sources[{paper,quote,page}],against,unsourced_numbers}], papers[{n,label,used,abstract_only}], not_addressed
 # Labels (copy verbatim): VERDICT_BADGE, VERDICT_MEANING, ASPECT_ICON, CLOSE_MATCH, NO_QUOTE, UNSOURCED_NUMBERS,
-#  FULL_TEXT/ABSTRACT_ONLY, RETRACTED, CONCERN, WRONG_PAPER, FOUND_BY_SEARCH, NOTHING_USED, NO_SOURCES, PARTLY_SUPPORTS.
+#  FULL_TEXT/ABSTRACT_ONLY, RETRACTED, CONCERN, WRONG_PAPER, FOUND_BY_SEARCH, NOTHING_USED, NO_SOURCES, PARTLY_SUPPORTS, NO_OA_PDF.
 """Render tool results for people and agents: a one-line `summary`, a tight
 markdown `card`, and (opt-in) a self-contained HTML page for verify_claim and
 score_answer with the verdict badge, verified quotes and full-text links.
@@ -52,6 +53,7 @@ WRONG_PAPER_WARNING = "⚠ the citation may be the wrong paper"
 FOUND_BY_SEARCH = "🔎 found by search"           # a reference revise_claim discovered
 NOTHING_USED = "nothing used"                    # a paper read but not cited by any claim
 NO_SOURCES = "No sources cleared the bar."
+NO_OA_PDF = "no open-access PDF found"            # pdf_links: paywalled or not indexed
 PARTLY_SUPPORTS = "only partly supports the claim"   # an OVERSTATED suggestion
 
 _CLOSE_MD = f" *({CLOSE_MATCH})*"
@@ -313,6 +315,34 @@ def sources_card(r: dict) -> str:
                      + _doi_md(s.get("doi")))
     if not r.get("sources"):
         lines.append("_No papers found._")
+    return "\n".join(lines)
+
+
+
+# --- pdf_links ---------------------------------------------------------------
+
+def pdf_links_summary(r: dict) -> str:
+    return (f"Open-access PDF found for {r['found']} of {r['count']} paper(s). "
+            "Links only; nothing was downloaded.")
+
+
+def pdf_links_card(r: dict) -> str:
+    lines = ["**Open-access PDFs**", ""]
+    for i, p in enumerate(r.get("papers", []), 1):
+        head = f"{i}. **{p.get('title') or p.get('reference')}**"
+        head += f" ({p['year']})" if p.get("year") else ""
+        head += _doi_md(p.get("doi"))
+        if p.get("retracted"):
+            head += f" {RETRACTED}"
+        lines.append(head)
+        if p.get("error"):
+            lines.append(f"   - {p['error']}")
+        for u in p.get("pdf_urls", []):
+            lines.append(f"   - PDF: {u}")
+        if not p.get("pdf_urls") and not p.get("error"):
+            lines.append(f"   - {NO_OA_PDF}")
+        for u in p.get("pages", []):
+            lines.append(f"   - Page: {u}")
     return "\n".join(lines)
 
 
