@@ -1,7 +1,7 @@
 {
   "manifest_version": 2,
   "name": "Worth Your Read",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Grounded, quote-verified answers and citation checks for your papers — 100% local.",
   "author": "Worth Your Read",
   "icons": { "48": "content/icon.svg", "96": "content/icon.svg" },

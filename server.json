@@ -1,0 +1,37 @@
+{
+  "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
+  "name": "io.github.fedor-i/worth-your-read",
+  "title": "Worth Your Read",
+  "description": "Checks a scientific claim against the paper it cites, with quotes verified word for word.",
+  "websiteUrl": "https://fedor-i.github.io/WorthTheRead/",
+  "repository": {
+    "url": "https://github.com/fedor-i/WorthTheRead",
+    "source": "github"
+  },
+  "version": "0.2.0",
+  "packages": [
+    {
+      "registryType": "pypi",
+      "identifier": "worth-your-read",
+      "version": "0.2.0",
+      "runtimeHint": "uvx",
+      "transport": { "type": "stdio" },
+      "environmentVariables": [
+        {
+          "name": "ANTHROPIC_API_KEY",
+          "description": "Optional. The judge runs on your MCP client's own model when it supports sampling; otherwise set an Anthropic API key (or WYR_USE_OLLAMA=1 for a local model).",
+          "isRequired": false,
+          "isSecret": true,
+          "format": "string"
+        },
+        {
+          "name": "WYR_USE_OLLAMA",
+          "description": "Optional. Set to 1 to run the judge on a local Ollama model (WYR_OLLAMA_MODEL, default gemma4:e4b); nothing leaves your machine.",
+          "isRequired": false,
+          "isSecret": false,
+          "format": "string"
+        }
+      ]
+    }
+  ]
+}
