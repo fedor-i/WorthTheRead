@@ -67,6 +67,9 @@ SMALL_MODEL_THINK = "_merge,_overview,_unfaithful"
 _think = os.environ.get("WYR_OLLAMA_THINK", SMALL_MODEL_THINK if SMALL_MODEL else "").strip()
 OLLAMA_THINK = _think.lower() in ("1", "true", "yes", "on")
 OLLAMA_THINK_STEPS = set() if OLLAMA_THINK or _think.lower() in ("", "0", "false", "no", "off") else {x.strip() for x in _think.split(",") if x.strip()}
+# Planning a search is one short call that decides everything after it: a small
+# model unpacks the question far better when it thinks first.
+ALWAYS_THINK_STEPS = {"search_queries"}
 OLLAMA_THINK_TOKENS = int(os.environ.get("WYR_OLLAMA_THINK_TOKENS", "4000"))
 # A file to append one JSON line per local model call: the step that made it,
 # seconds, and Ollama's token counts (plus the thinking text, when on). Off when empty.
@@ -83,11 +86,11 @@ OLLAMA_READ_CHARS = int(os.environ.get("WYR_OLLAMA_READ_CHARS", "18000"))
 
 # Contact email for the Crossref / NCBI "polite pools". Optional — we only send
 # it when the user explicitly sets it, never a personal address by default.
-CONTACT_EMAIL = os.environ.get("WYR_CONTACT_EMAIL", "").strip()
+# CONTACT_EMAIL: see KEYS below (environment variable, else keys.json).
 
 # OpenAlex API key (optional, free at openalex.org). Without one OpenAlex allows
 # a small daily request budget; research mode's citation snowball uses many.
-OPENALEX_API_KEY = os.environ.get("WYR_OPENALEX_API_KEY", "").strip()
+# OPENALEX_API_KEY: see KEYS below (environment variable, else keys.json).
 # Research stage-1 filter by semantic closeness (TF-IDF + LSA, needs scikit-learn)
 # instead of word overlap. Off by default: on the metformin benchmark it found
 # more direct hits (40 vs 29) but didn't cut drift or model calls.
@@ -95,13 +98,13 @@ SEMANTIC_STAGE1 = os.environ.get("WYR_SEMANTIC_STAGE1", "") == "1"
 
 # Semantic Scholar API key (optional). Keyless works but is heavily rate-limited;
 # a key makes the S2 discovery provider and PDF/abstract fallback reliable.
-S2_API_KEY = os.environ.get("WYR_S2_API_KEY", os.environ.get("S2_API_KEY", "")).strip()
+# S2_API_KEY: see KEYS below (environment variable, else keys.json).
 
 # CORE (core.ac.uk) API key (optional, free for academics at core.ac.uk/services/api).
 # CORE aggregates green-OA institutional-repository copies and serves their
 # extracted fullText via an authenticated JSON API. Its anonymous download links
 # are bot-blocked, so the CORE full-text tier is INACTIVE without this key.
-CORE_API_KEY = os.environ.get("WYR_CORE_API_KEY", "").strip()
+# CORE_API_KEY: see KEYS below (environment variable, else keys.json).
 
 # Publisher open-access full-text APIs (optional, free keys). These are the
 # sanctioned machine path to each publisher's OA content — not bot-blocked like
@@ -111,13 +114,13 @@ CORE_API_KEY = os.environ.get("WYR_CORE_API_KEY", "").strip()
 #   Elsevier Article API    -> full text for Elsevier OA articles; subscription
 #                              content too IF an institutional token is set
 #                              (free key: dev.elsevier.com)
-SPRINGER_API_KEY = os.environ.get("WYR_SPRINGER_API_KEY", "").strip()
-ELSEVIER_API_KEY = os.environ.get("WYR_ELSEVIER_API_KEY", "").strip()
-ELSEVIER_INSTTOKEN = os.environ.get("WYR_ELSEVIER_INSTTOKEN", "").strip()
+# SPRINGER_API_KEY: see KEYS below (environment variable, else keys.json).
+# ELSEVIER_API_KEY: see KEYS below (environment variable, else keys.json).
+# ELSEVIER_INSTTOKEN: see KEYS below (environment variable, else keys.json).
 
-# User-Agent all outbound requests carry (good web citizenship + polite pool).
+# User-Agent all outbound requests carry (good web citizenship + polite pool);
+# built from CONTACT_EMAIL in __getattr__ below.
 _ua = "WorthYourRead/0.1 (https://github.com/; mailto:{})"
-USER_AGENT = _ua.format(CONTACT_EMAIL) if CONTACT_EMAIL else "WorthYourRead/0.1"
 
 # Where the sidecar keeps its on-disk cache and auth token.
 DATA_DIR = os.path.expanduser(os.environ.get(
@@ -130,3 +133,65 @@ HTTP_TIMEOUT = float(os.environ.get("WYR_HTTP_TIMEOUT", "20"))
 # Hard cap on how much full text we hand the judge (characters). We truncate
 # rather than chunk/embed — fine for an MVP.
 MAX_TEXT_CHARS = int(os.environ.get("WYR_MAX_TEXT_CHARS", "48000"))
+
+# --- API keys: environment variable, else the shared keys file ----------------
+# One file every surface reads (MCP server, Zotero sidecar, web app), written by
+# Zotero's Worth Your Read settings pane or `worth-your-read keys`. Re-read when
+# it changes, so a key added while a server runs takes effect without a restart.
+KEYS = {   # attribute: (environment variables, label)
+    "OPENALEX_API_KEY": (("WYR_OPENALEX_API_KEY",), "OpenAlex API key (openalex.org)"),
+    "S2_API_KEY": (("WYR_S2_API_KEY", "S2_API_KEY"), "Semantic Scholar API key (semanticscholar.org/product/api)"),
+    "CONTACT_EMAIL": (("WYR_CONTACT_EMAIL",), "Contact email (Crossref/Unpaywall polite pools; enables Unpaywall)"),
+    "CORE_API_KEY": (("WYR_CORE_API_KEY",), "CORE API key (core.ac.uk)"),
+    "SPRINGER_API_KEY": (("WYR_SPRINGER_API_KEY",), "Springer Nature API key (dev.springernature.com)"),
+    "ELSEVIER_API_KEY": (("WYR_ELSEVIER_API_KEY",), "Elsevier API key (dev.elsevier.com)"),
+    "ELSEVIER_INSTTOKEN": (("WYR_ELSEVIER_INSTTOKEN",), "Elsevier institutional token"),
+}
+_keys_cache = {"mtime": None, "data": {}}
+
+
+def keys_path() -> str:
+    return os.path.join(DATA_DIR, "keys.json")
+
+
+def saved_keys() -> dict:
+    """The keys file's contents ({} when missing or unreadable), cached by mtime."""
+    import json
+    try:
+        m = os.path.getmtime(keys_path())
+    except OSError:
+        return {}
+    if m != _keys_cache["mtime"]:
+        try:
+            with open(keys_path()) as fh:
+                data = json.load(fh)
+            _keys_cache.update(mtime=m, data={k: str(v).strip() for k, v in data.items()
+                                              if k in KEYS and str(v).strip()})
+        except Exception:
+            _keys_cache.update(mtime=m, data={})
+    return _keys_cache["data"]
+
+
+def save_keys(values: dict) -> str:
+    """Merge `values` into the keys file (an empty value removes that key), owner-only."""
+    import json
+    data = {**saved_keys(), **{k: str(v).strip() for k, v in values.items() if k in KEYS}}
+    data = {k: v for k, v in data.items() if v}
+    os.makedirs(DATA_DIR, exist_ok=True)
+    fd = os.open(keys_path(), os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "w") as fh:
+        json.dump(data, fh, indent=1)
+    os.chmod(keys_path(), 0o600)
+    return keys_path()
+
+
+def __getattr__(name):
+    if name in KEYS:
+        for env in KEYS[name][0]:
+            if os.environ.get(env, "").strip():
+                return os.environ[env].strip()
+        return saved_keys().get(name, "")
+    if name == "USER_AGENT":
+        email = __getattr__("CONTACT_EMAIL")
+        return _ua.format(email) if email else "WorthYourRead/0.1"
+    raise AttributeError(name)

@@ -147,6 +147,15 @@ To build one yourself, from this folder (the version is the one in `manifest.jso
 zip -r build/worth-your-read-0.2.0.xpi manifest.json bootstrap.js prefs.js locale content -x "content/selftest.js"
 ```
 
+## API keys
+
+*Settings → Worth Your Read* has fields for free OpenAlex and Semantic Scholar
+keys (more reliable searches: OpenAlex limits keyless use, and Semantic Scholar is
+the backup when it runs out), a contact email (lets Unpaywall find open-access
+PDFs), and optional CORE / Springer / Elsevier keys for more full text. **Save
+keys** stores them on this computer only, readable by you alone, in the data
+folder's `keys.json`, which the MCP server and the local web app read too.
+
 ## Settings (Config Editor)
 
 | Pref | Default | |

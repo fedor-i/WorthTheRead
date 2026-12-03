@@ -37,6 +37,21 @@ Zotero.WorthYourReadSelfTest = {
         await save();
         return;
       }
+      if ((Zotero.Prefs.get("extensions.wyr.selftestOnly", true) || "") === "prefs") {
+        // The API-keys settings pane: registered, renders its fields. Saves nothing.
+        Zotero.Utilities.Internal.openPreferences(WYR.prefPaneID);
+        let pw = null;
+        await until(() => (pw = Services.wm.getMostRecentWindow("zotero:pref"))
+          && pw.document.querySelectorAll("#wyr-key-fields input").length, 20000);
+        const inputs = pw ? [...pw.document.querySelectorAll("#wyr-key-fields input")] : [];
+        log("prefsPane", { paneID: WYR.prefPaneID, window: !!pw, fields: inputs.map(i => [i.dataset.key, i.type]),
+          saveButton: !!pw?.document.getElementById("wyr-keys-save"),
+          text: pw?.document.getElementById("wyr-prefs")?.textContent.replace(/\s+/g, " ").slice(0, 160) });
+        pw?.close();
+        R.seconds = (Date.now() - t0) / 1000;
+        await save();
+        return;
+      }
       const lib = Zotero.Libraries.userLibraryID;
       const all = await Zotero.Items.getAll(lib, true);
       const paper = all.find(i => i.isRegularItem() && i.getField("DOI") === "10.1371/journal.pmed.0020124");

@@ -16,6 +16,9 @@ Only OpenAlex ids and the question's keywords leave the machine.
 import json
 import re
 import statistics
+import time
+
+import requests
 
 from . import config
 from . import discover as _discover
@@ -78,8 +81,91 @@ def _openalex(params: dict, cache_key: str):
     return j
 
 
+# --- Semantic Scholar: the citation graph when OpenAlex is out of requests --------
+
+S2_BATCH = "https://api.semanticscholar.org/graph/v1/paper/batch"
+S2_CITATIONS = "https://api.semanticscholar.org/graph/v1/paper/{id}/citations"
+_S2_FIELDS = "paperId,externalIds,title,year,citationCount,publicationTypes,isOpenAccess,abstract"
+
+# Which service the citation graph comes from in the current run, and the
+# Semantic Scholar id of each OpenAlex-keyed paper looked up there.
+_graph = {"source": "openalex", "alias": {}}
+
+
+def _s2_work(p: dict, refs=None) -> dict:
+    ext = p.get("externalIds") or {}
+    return {"id": "S2:" + p["paperId"], "doi": _discover.clean_doi(ext.get("DOI")),
+            "title": p.get("title") or "", "year": p.get("year"),
+            "cited_by": p.get("citationCount") or 0,
+            "type": "review" if "Review" in (p.get("publicationTypes") or []) else "article",
+            "is_oa": bool(p.get("isOpenAccess")), "retracted": False,
+            "abstract": (p.get("abstract") or "")[:1500],
+            "refs": refs if refs is not None else
+            ["S2:" + r["paperId"] for r in p.get("references") or [] if r.get("paperId")]}
+
+
+_s2_last = [0.0]
+
+
+def _s2(method: str, url: str, cache_key: str, **kw):
+    """One Semantic Scholar request (cached), at most about one per second. Its
+    keyless pool throttles in bursts, so a refusal is retried with growing
+    waits (about half a minute in all) before it counts as rate limiting."""
+    hit = _store.get_response(cache_key)
+    if hit is not None:
+        return hit
+    h = _discover._headers()
+    if config.S2_API_KEY:
+        h["x-api-key"] = config.S2_API_KEY
+    for attempt in range(5):
+        time.sleep(max(0.0, _s2_last[0] + 1.1 - time.time()))
+        _s2_last[0] = time.time()
+        try:
+            r = requests.request(method, url, headers=h, timeout=config.HTTP_TIMEOUT, **kw)
+        except Exception as e:
+            _errors.append(f"{type(e).__name__}: {e}")
+            return None
+        if r.status_code != 429:
+            break
+        if attempt == 4:
+            raise _discover.RateLimited(url, int(r.headers.get("retry-after") or 60))
+        time.sleep(2 ** (attempt + 1))
+    if not r.ok:
+        _errors.append(f"Semantic Scholar HTTP {r.status_code}")
+        return None
+    j = r.json()
+    _store.put_response(cache_key, j)
+    return j
+
+
+def _s2_fetch(keys: list) -> list:
+    out = []
+    for i in range(0, len(keys), 100):
+        chunk = keys[i:i + 100]
+        j = _s2("POST", S2_BATCH, "s2:batch:" + "|".join(chunk),
+                params={"fields": _S2_FIELDS + ",references.paperId"}, json={"ids": chunk})
+        out.extend(_s2_work(p) for p in j or [] if p and p.get("paperId"))
+    return out
+
+
+def _s2_rekey(papers: list) -> None:
+    """Give papers found through OpenAlex their Semantic Scholar id and
+    reference list (by DOI), so the search can go on from them there."""
+    todo = {p["doi"]: p for p in papers if p.get("doi") and p["id"] not in _graph["alias"]
+            and not p["id"].startswith("S2:")}
+    for w in _s2_fetch(["DOI:" + d for d in todo]):
+        p = todo.get(w["doi"])
+        if p:
+            _graph["alias"][p["id"]] = w["id"]
+            p["refs"] = w["refs"]
+
+
 def fetch_works(ids: list = (), dois: list = ()) -> list:
-    """Batch-fetch works by OpenAlex id or DOI (50 per request; cached)."""
+    """Batch-fetch works by id or DOI from the run's graph source (OpenAlex:
+    50 per request; Semantic Scholar: 100; cached)."""
+    if _graph["source"] == "s2":
+        keys = [i[3:] for i in ids if i.startswith("S2:")]
+        return _s2_fetch(keys + ["DOI:" + _discover.clean_doi(d) for d in dois if d])
     out = []
     for field, vals in (("openalex_id", sorted(set(ids))),
                         ("doi", sorted({_discover.clean_doi(d) for d in dois if d}))):
@@ -107,7 +193,18 @@ def add_paper_facts(papers: list, doi=lambda p: p.get("doi")) -> None:
 def fetch_citing(work_ids: list, per_paper: int) -> list:
     """Works citing any of `work_ids`, most-cited first: one request per 25
     papers (OpenAlex ORs the ids), up to `per_paper` results each on average.
-    Which of them a result cites is read from its own reference list."""
+    Which of them a result cites is read from its own reference list
+    (from Semantic Scholar: one request per paper, which it cites is known)."""
+    if _graph["source"] == "s2":
+        out = []
+        for wid in dict.fromkeys(work_ids):
+            sid = wid if wid.startswith("S2:") else _graph["alias"].get(wid)
+            if sid:
+                j = _s2("GET", S2_CITATIONS.format(id=sid[3:]), f"s2:citing:{sid}:{per_paper}",
+                        params={"fields": _S2_FIELDS, "limit": per_paper})
+                out.extend(_s2_work(c["citingPaper"], refs=[wid]) for c in (j or {}).get("data") or []
+                           if (c.get("citingPaper") or {}).get("paperId"))
+        return out
     out, ids = [], sorted(set(work_ids))
     for i in range(0, len(ids), 25):
         chunk = ids[i:i + 25]
@@ -118,11 +215,62 @@ def fetch_citing(work_ids: list, per_paper: int) -> list:
     return out
 
 
-def seed_works(question: str, seed_dois: list, per_query: int) -> list:
-    """Keyword discovery over the plan's query variants, plus given DOIs."""
-    dois = list(seed_dois or [])
+_QUERY_SYSTEM = """You plan searches of a scholarly database (it matches words \
+in titles and abstracts) for ONE research question. A specific question is \
+usually answered by papers that each cover one part of it, studied in some field \
+under that field's own terms.
+1. Unpack the question into 2 to 4 parts: each a narrower question one paper could answer.
+2. For each part, name the research field that studies it and the technical terms \
+that field uses (e.g. survey methodology says "item nonresponse" for skipped \
+questions; policy research says "administrative burden"; "older adults" rather than "65+").
+3. Write one or two queries of 3 to 6 words per part, in those terms, the way a \
+paper title would say it. No question words, no "systematic review".
+If the question names an author, study or figure to find, add a query from the \
+author names and the topic.
+Return ONLY JSON: {"parts": [{"part": "...", "field": "...", "queries": ["..."]}]}"""
+
+_BROADER = """These searches found almost nothing relevant: {tried}.
+The words were probably wrong, not the topic. First name the research field that \
+studies this outcome and that field's own technical terms for it (e.g. survey \
+methodology calls skipped questions "item nonresponse" and wrong answers \
+"measurement error"; it studies "age differences" or "older respondents"). Then \
+write 3 to 5 queries of 3 to 6 words using those terms. Do not reuse the tried \
+wording. Return ONLY JSON: {{"field": "...", "terms": ["..."], "queries": ["..."]}}"""
+
+_DOI_IN_TEXT = re.compile(r"10\.\d{4,9}/[^\s,;)\]]+")
+
+
+def search_queries(question: str, tried: list = None) -> list:
+    """Database searches for a question, written by the model (one short call);
+    without a model, the question's key terms. A long question truncated to its
+    first words loses its concepts, so the model does this when it can. With
+    `tried` (searches that found little), it writes broader ones."""
+    user = question + ("\n\n" + _BROADER.format(tried="; ".join(tried)) if tried else "")
+    try:
+        raw = _complete(_QUERY_SYSTEM, user, max_tokens=700, model=config.SCREEN_MODEL)
+        m = re.search(r"\{.*\}", raw or "", re.S)
+        d = json.loads(m.group(0))
+        raw_qs = d.get("queries") or [q for p in d.get("parts") or [] for q in p.get("queries") or []]
+        qs = [re.sub(r"\s+", " ", str(q)).strip() for q in raw_qs]
+        qs = list(dict.fromkeys(q for q in qs if 1 < len(q.split()) <= 12))[:8]
+        if qs:
+            return qs
+    except Exception:
+        pass
+    return [] if tried else _plan.plan(question, {})["queries"][:2]   # no "systematic review" variant
+
+
+def _complete(*a, **kw):
+    from .answer import _complete as complete
+    return complete(*a, **kw)
+
+
+def seed_works(question: str, seed_dois: list, per_query: int, queries: list = None) -> list:
+    """Keyword discovery over model-written queries (or the given `queries`),
+    plus given DOIs and any DOIs written in the question itself."""
+    dois = list(seed_dois or []) + [d.rstrip(".") for d in _DOI_IN_TEXT.findall(question or "")]
     if question and per_query:
-        for q in _plan.plan(question, {})["queries"]:
+        for q in (queries if queries is not None else search_queries(question)):
             dois += [c["doi"] for c in _discover.discover_sources(q, n=per_query, rounds=1)
                      if c.get("doi")]
     return fetch_works(dois=list(dict.fromkeys(dois)))
@@ -194,6 +342,8 @@ class Lexical:
 
 # --- the snowball ----------------------------------------------------------------
 
+_ADD_KEYS = "Zotero → Settings → Worth Your Read, or run `worth-your-read keys`"
+BROADEN_BELOW = 3   # fewer relevant seeds than this: search once more, broader
 ACCEPT = 2   # model relevance needed to join the frontier (see _SCREEN_SYSTEM)
 # A candidate that many accepted papers point at is central to the literature
 # being mapped; it joins with any non-zero relevance (e.g. a landmark trial
@@ -272,6 +422,10 @@ def snowball(question: str, seed_dois: list = (), max_rounds: int = 8,
             base = statistics.median([p.get("lexical", 0) for p in accepted.values()]
                                      or [max(lex) or 1]) or 1
             tau = min(0.35 + 0.1 * rnd, 0.8)
+        if rnd == 0:
+            # Seeds come from searches written for this question, often in the
+            # field's own words the question doesn't use: all go to the model.
+            tau = 0
         pool = [c for c in cands if not c["retracted"] and c["title"]
                 and not _NOTICE_RE.match(c["title"])
                 and (c["stage1"] >= tau * base or c.get("support", 0) >= 2)]
@@ -296,7 +450,9 @@ def snowball(question: str, seed_dois: list = (), max_rounds: int = 8,
                 scores = screen(question, batch)
                 if isinstance(scores, set):
                     scores = {j: 3 for j in scores}
-            except Exception:
+            except Exception as e:
+                # No model answer: keyword fallback, and the result says so.
+                screen_failed.append(f"{type(e).__name__}: {e}")
                 scores = {j: (2 if c["stage1"] >= 0.6 * base else 0) for j, c in enumerate(batch)}
             for j, c in enumerate(batch):
                 c["relevance"] = scores.get(j, 0)
@@ -314,11 +470,29 @@ def snowball(question: str, seed_dois: list = (), max_rounds: int = 8,
         return keep, len(pool), left
 
     _errors.clear()
+    _graph.update(source="openalex", alias={})
+    screen_failed = []
+
+    def to_s2():
+        """OpenAlex is out of requests: continue the graph on Semantic Scholar
+        (once per run); a second refusal stops the run as rate limited."""
+        if _graph["source"] == "s2":
+            return False
+        _graph["source"] = "s2"
+        report(stage="switching", source="Semantic Scholar")
+        return True
+    seed_dois = list(seed_dois or []) + [d.rstrip(".") for d in _DOI_IN_TEXT.findall(question or "")]
     stopped, retry_after, frontier = "exhausted", None, []
     try:
         # Round 0: seeds.
         report(stage="seeds", round=0, accepted=0)
-        seeds = [w for w in seed_works(question, seed_dois, seeds_per_query) if w["id"]]
+        first = search_queries(question) if question and seeds_per_query else []
+        try:
+            seeds = [w for w in seed_works(question, seed_dois, seeds_per_query, queries=first) if w["id"]]
+        except _discover.RateLimited:
+            if not to_s2():
+                raise
+            seeds = [w for w in seed_works(question, seed_dois, seeds_per_query, queries=first) if w["id"]]
         if not seeds:
             # Discovery swallows provider errors, so an empty seed set may mean
             # the providers were unreachable rather than that nothing exists.
@@ -331,6 +505,18 @@ def snowball(question: str, seed_dois: list = (), max_rounds: int = 8,
         keep_seeds, screened, left = judge([w for w in seeds if w["doi"] not in given], 0)
         for w in keep_seeds:
             accepted[w["id"]] = {**w, "round": 0, "via": []}
+        if question and len(accepted) < BROADEN_BELOW:
+            # The first searches missed the field's vocabulary: try broader ones once.
+            report(stage="broadening", round=0, accepted=len(accepted))
+            broader = search_queries(question, tried=first) if first else []
+            more = [w for w in seed_works(question, [], seeds_per_query, queries=broader)
+                    if w["id"] and w["id"] not in seen] if broader else []
+            seen.update(w["id"] for w in more)
+            seeds += more
+            keep, n2, left2 = judge(more, 0)
+            screened, left = screened + n2, left + left2
+            for w in keep:
+                accepted[w["id"]] = {**w, "round": 0, "via": []}
         rounds.append({"round": 0, "candidates": len(seeds), "screened": screened,
                        "unscreened": left, "accepted": len(accepted)})
         frontier = list(accepted)
@@ -343,18 +529,28 @@ def snowball(question: str, seed_dois: list = (), max_rounds: int = 8,
                 break
             report(stage="expanding", round=rnd, accepted=len(accepted), frontier=len(frontier))
             # Backward: what the frontier references. Forward: what cites it.
-            via, ref_ids = {}, []
-            for pid in frontier:
-                for r in accepted[pid]["refs"]:
-                    via.setdefault(r, []).append({"from": pid, "rel": "referenced by"})
-                    ref_ids.append(r)
-            cands = {w["id"]: w for w in fetch_works(ids=[r for r in dict.fromkeys(ref_ids) if r not in seen])}
-            in_frontier = set(frontier)
-            for w in fetch_citing(frontier, citing_per_paper):
-                for pid in in_frontier.intersection(w["refs"]):
-                    via.setdefault(w["id"], []).append({"from": pid, "rel": "cites"})
-                if w["id"] not in seen:
-                    cands[w["id"]] = w
+            def gather():
+                if _graph["source"] == "s2":
+                    _s2_rekey([accepted[pid] for pid in frontier])
+                via, ref_ids = {}, []
+                for pid in frontier:
+                    for r in accepted[pid]["refs"]:
+                        via.setdefault(r, []).append({"from": pid, "rel": "referenced by"})
+                        ref_ids.append(r)
+                cands = {w["id"]: w for w in fetch_works(ids=[r for r in dict.fromkeys(ref_ids) if r not in seen])}
+                in_frontier = set(frontier)
+                for w in fetch_citing(frontier, citing_per_paper):
+                    for pid in in_frontier.intersection(w["refs"]):
+                        via.setdefault(w["id"], []).append({"from": pid, "rel": "cites"})
+                    if w["id"] not in seen:
+                        cands[w["id"]] = w
+                return via, cands
+            try:
+                via, cands = gather()
+            except _discover.RateLimited:
+                if not to_s2():
+                    raise
+                via, cands = gather()
             for cid, links in via.items():
                 pointers.setdefault(cid, set()).update(v["from"] for v in links)
             for cid, w in cands.items():
@@ -400,6 +596,8 @@ def snowball(question: str, seed_dois: list = (), max_rounds: int = 8,
         # Out of OpenAlex requests: keep what we have, and say so plainly —
         # a cut-short search must never be reported as exhausted.
         stopped, retry_after = "rate_limited", e.retry_after
+    if stopped == "exhausted" and screen_failed:
+        stopped = "screen_failed"
     if stopped == "exhausted" and _errors:
         stopped = "incomplete"
 
@@ -410,9 +608,17 @@ def snowball(question: str, seed_dois: list = (), max_rounds: int = 8,
     msg = {"exhausted": "Search exhausted: the last round found no new relevant papers.",
            "max_rounds": f"Stopped at the {max_rounds}-round cap; more papers may remain.",
            "max_papers": f"Stopped at the {max_papers}-paper cap; more papers may remain.",
-           "rate_limited": "Stopped early: OpenAlex's request limit was reached (try again in "
-                           f"about {max(1, round((retry_after or 60) / 60))} min, or set "
-                           "WYR_OPENALEX_API_KEY). More papers likely remain.",
+           "rate_limited": ("Stopped early: both OpenAlex's and Semantic Scholar's request limits "
+                            "were reached (try again in about "
+                            f"{max(1, round((retry_after or 60) / 60))} min, or add free OpenAlex and Semantic "
+                            "Scholar keys: " + _ADD_KEYS + "). More papers likely remain."
+                            if _graph["source"] == "s2" else
+                            "Stopped early: OpenAlex's request limit was reached (try again in "
+                            f"about {max(1, round((retry_after or 60) / 60))} min, or add a free OpenAlex key: "
+                            + _ADD_KEYS + "). More papers likely remain."),
+           "screen_failed": f"{len(screen_failed)} relevance-screening call(s) to the model "
+                            "failed, so those papers were judged by keywords only; results "
+                            "may be incomplete and more papers may remain.",
            "incomplete": f"Stopped with {len(_errors)} failed request(s) to OpenAlex, so "
                          "results may be incomplete; more papers may remain."}[stopped]
     far = sum(1 for p in papers if p.get("hops", 0) > MAX_HOPS and not p.get("cited_core"))
@@ -424,12 +630,15 @@ def snowball(question: str, seed_dois: list = (), max_rounds: int = 8,
         if dropped:
             msg += (f" {dropped} related paper(s) further out, each linked by a single"
                     " citation, were set aside.")
+    if _graph["source"] == "s2" and stopped != "rate_limited":
+        msg += (" OpenAlex's request limit was reached, so the citation graph came from"
+                " Semantic Scholar from then on.")
     left = sum(r.get("unscreened", 0) for r in rounds)
     if left:
         msg += (f" {left} weaker candidate(s) were ranked below the per-round screening"
                 " budget and not screened.")
     return {"question": question, "papers": papers, "edges": edges, "rounds": rounds,
-            "stopped": stopped, "retry_after": retry_after, "errors": _errors[:5],
+            "stopped": stopped, "retry_after": retry_after, "graph_source": _graph["source"], "errors": (_errors + screen_failed)[:5],
             "summary": f"{len(papers)} relevant papers over "
             f"{max(0, len(rounds) - 1)} round(s). {msg}", "seen": len(seen),
             "screened": screened_log}

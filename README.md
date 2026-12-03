@@ -159,6 +159,24 @@ cd worth_your_read
 cp .env.example .env                            # add your ANTHROPIC_API_KEY
 ```
 
+## API keys for paper search (optional, free)
+
+Searching works without keys, but OpenAlex and Semantic Scholar limit keyless
+use, and a long deep search can run out. Add free keys once and every surface
+uses them (MCP server, Zotero sidecar, local web app):
+
+- **Zotero:** *Settings → Worth Your Read → API keys → Save keys*.
+- **Anywhere else:** `worth-your-read keys` asks for each key (typing is hidden).
+
+Both save `keys.json` in the data folder (`~/Library/Application Support/WorthYourRead`
+on macOS, `~/.worth_your_read` elsewhere), readable only by you, and running
+servers pick changes up without a restart. An environment variable
+(`WYR_OPENALEX_API_KEY`, `WYR_S2_API_KEY`, `WYR_CONTACT_EMAIL`, `WYR_CORE_API_KEY`,
+`WYR_SPRINGER_API_KEY`, `WYR_ELSEVIER_API_KEY`, `WYR_ELSEVIER_INSTTOKEN`)
+overrides the file. Deep search uses OpenAlex for the citation graph and
+switches to Semantic Scholar when OpenAlex's limit is reached; the result says
+which it used.
+
 ## Auth backends
 
 The judge runs one of three ways:

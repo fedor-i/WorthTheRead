@@ -859,7 +859,33 @@ from . import tooldocs as _tooldocs  # noqa: E402
 _tooldocs.describe(mcp, _tooldocs.package_version())
 
 
+def set_keys() -> None:
+    """`worth-your-read keys`: ask for each API key (input hidden) and save them
+    to the keys file every surface reads. Enter keeps a key, "-" removes it."""
+    import getpass
+    saved = _config.saved_keys()
+    print(f"API keys for Worth Your Read, saved to {_config.keys_path()} (only you can read it).")
+    print("Press Enter to keep the current value, or type - to remove it.\n")
+    new = {}
+    for name, (_envs, label) in _config.KEYS.items():
+        now = " [set]" if saved.get(name) else ""
+        ask = input if name == "CONTACT_EMAIL" else getpass.getpass
+        v = ask(f"{label}{now}: ").strip()
+        if v == "-":
+            new[name] = ""
+        elif v:
+            new[name] = v
+    if new:
+        _config.save_keys(new)
+        print(f"\nSaved. Running servers pick the keys up on their next request.")
+    else:
+        print("\nNothing changed.")
+
+
 def main():
+    import sys
+    if sys.argv[1:2] == ["keys"]:
+        return set_keys()
     mcp.run()
 
 

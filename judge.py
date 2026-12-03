@@ -617,7 +617,8 @@ def _ollama_chat(system: str, user: str, json_mode: bool = True,
     paper text (Ollama's default 4096 would truncate it)."""
     import urllib.request
     step = _step()
-    think = config.OLLAMA_THINK or step in config.OLLAMA_THINK_STEPS
+    think = (config.OLLAMA_THINK or step in config.OLLAMA_THINK_STEPS
+             or step in config.ALWAYS_THINK_STEPS)
     body = {
         "model": model or config.OLLAMA_MODEL,
         "stream": False,

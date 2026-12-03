@@ -538,7 +538,8 @@ def _w(i):
 
 @pytest.fixture
 def fake_graph(monkeypatch):
-    monkeypatch.setattr(research, "seed_works", lambda q, dois, n: [_w("A"), _w("B"), _w("D")])
+    monkeypatch.setattr(research, "seed_works", lambda q, dois, n, queries=None: [_w("A"), _w("B"), _w("D")])
+    monkeypatch.setattr(research, "search_queries", lambda q, tried=None: [] if tried else ["q"])
     monkeypatch.setattr(research, "fetch_works", lambda ids=(), dois=(): [_w(i) for i in ids if i in _GRAPH])
     # Batched like OpenAlex: works citing any of the ids; a citing work's own
     # reference list says which of them it cites.
@@ -1045,3 +1046,98 @@ def test_complete_sends_ollama_prefixed_model_to_ollama(monkeypatch):
     monkeypatch.setattr(answer.config, "USE_OLLAMA", False)
     assert answer._complete("sys", "user", model="ollama:gemma4:26b") == "{}"
     assert calls == ["gemma4:26b"]
+
+
+def test_snowball_reports_failed_screening_instead_of_exhaustion(fake_graph):
+    def broken(q, papers):
+        raise TimeoutError("model timed out")
+    r = research.snowball(_TOPIC, screen=broken)
+    assert r["stopped"] == "screen_failed"
+    assert "keywords only" in r["summary"] and "TimeoutError" in r["errors"][0]
+
+
+def test_search_queries_from_model_and_fallback(monkeypatch):
+    monkeypatch.setattr(research, "_complete", lambda *a, **kw:
+                        '{"queries": ["older adults form completion errors", "x", "age differences survey item nonresponse"]}')
+    assert research.search_queries("What error rates do adults 65+ show on forms?") == [
+        "older adults form completion errors", "age differences survey item nonresponse"]
+    def no_model(*a, **kw):
+        raise RuntimeError("No API/Bedrock credentials configured.")
+    monkeypatch.setattr(research, "_complete", no_model)
+    qs = research.search_queries("Does teach-back improve comprehension of consent?")
+    assert qs and not any("systematic review" in q for q in qs)
+
+
+def test_doi_written_in_question_is_a_given_seed(fake_graph, monkeypatch):
+    seen = {}
+    monkeypatch.setattr(research, "seed_works", lambda q, dois, n, queries=None: seen.setdefault("dois", dois) and
+                        [_w("A"), _w("B"), _w("D")])
+    research.snowball("Start from Vehovar 2026, 10.1093/jssam/smag003. Can paradata flag careless answers?",
+                      screen=fake_graph)
+    assert "10.1093/jssam/smag003" in seen["dois"]
+
+
+def test_few_relevant_seeds_triggers_one_broader_search(fake_graph, monkeypatch):
+    calls = []
+    monkeypatch.setattr(research, "search_queries",
+                        lambda q, tried=None: calls.append(tried) or (["broad field terms"] if tried else ["narrow"]))
+    batches = []
+    def seeds(q, dois, n, queries=None):
+        batches.append(queries)
+        return [_w("D")] if queries == ["narrow"] else [_w("A"), _w("B")]
+    monkeypatch.setattr(research, "seed_works", seeds)
+    r = research.snowball(_TOPIC, screen=fake_graph)
+    assert calls == [None, ["narrow"]] and batches == [["narrow"], ["broad field terms"]]
+    assert {"A", "B"} <= {p["id"] for p in r["papers"]}
+
+
+def test_openalex_limit_switches_graph_to_semantic_scholar(fake_graph, monkeypatch):
+    real = research.fetch_works
+    calls = []
+    def works(ids=(), dois=()):
+        calls.append(research._graph["source"])
+        if research._graph["source"] == "openalex" and ids:
+            raise research._discover.RateLimited("https://api.openalex.org/works", 3600)
+        return [_w(i) for i in ids if i in _GRAPH]
+    monkeypatch.setattr(research, "fetch_works", works)
+    monkeypatch.setattr(research, "_s2_rekey", lambda papers: None)
+    r = research.snowball(_TOPIC, screen=fake_graph)
+    assert r["graph_source"] == "s2" and r["stopped"] == "exhausted"
+    assert {"C", "E", "F"} <= {p["id"] for p in r["papers"]}      # the search went on
+    assert "Semantic Scholar" in r["summary"] and "s2" in calls
+
+
+def test_both_limits_stop_as_rate_limited(fake_graph, monkeypatch):
+    def works(ids=(), dois=()):
+        if ids:
+            raise research._discover.RateLimited("https://x.org/a", 600)
+        return []
+    monkeypatch.setattr(research, "fetch_works", works)
+    monkeypatch.setattr(research, "_s2_rekey", lambda papers: None)
+    r = research.snowball(_TOPIC, screen=fake_graph)
+    assert r["stopped"] == "rate_limited" and "both OpenAlex" in r["summary"]
+
+
+def test_s2_work_maps_fields_and_refs():
+    w = research._s2_work({"paperId": "abc", "externalIds": {"DOI": "10.1/X"}, "title": "T",
+                           "year": 2020, "citationCount": 5, "publicationTypes": ["Review"],
+                           "isOpenAccess": True, "abstract": "A", "references": [{"paperId": "r1"}, {}]})
+    assert (w["id"], w["doi"], w["type"], w["refs"]) == ("S2:abc", "10.1/x", "review", ["S2:r1"])
+
+
+def test_keys_file_is_shared_and_env_wins(tmp_path, monkeypatch):
+    from worth_your_read import config
+    monkeypatch.setattr(config, "DATA_DIR", str(tmp_path))
+    config._keys_cache.update(mtime=None, data={})
+    for env in ("WYR_S2_API_KEY", "S2_API_KEY", "WYR_OPENALEX_API_KEY", "WYR_CONTACT_EMAIL"):
+        monkeypatch.delenv(env, raising=False)
+    assert config.S2_API_KEY == "" and config.USER_AGENT == "WorthYourRead/0.1"
+    path = config.save_keys({"S2_API_KEY": " s2key ", "CONTACT_EMAIL": "me@lab.org", "BOGUS": "x"})
+    import os, stat
+    assert stat.S_IMODE(os.stat(path).st_mode) == 0o600
+    assert config.S2_API_KEY == "s2key" and "me@lab.org" in config.USER_AGENT
+    assert "BOGUS" not in config.saved_keys()
+    monkeypatch.setenv("WYR_S2_API_KEY", "fromenv")
+    assert config.S2_API_KEY == "fromenv"
+    config.save_keys({"CONTACT_EMAIL": ""})               # empty removes
+    assert "CONTACT_EMAIL" not in config.saved_keys()

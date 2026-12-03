@@ -1,0 +1,12 @@
+<vbox id="wyr-prefs" onload="Zotero.WorthYourRead.prefsLoad(window)">
+  <html:h2>API keys</html:h2>
+  <html:p style="max-width: 46em">Optional free keys that make paper searches more reliable. They are saved on this
+    computer only (in the Worth Your Read data folder, readable by you alone) and used by Zotero,
+    the MCP server and the local web app. An environment variable with the same name overrides
+    a key saved here.</html:p>
+  <html:div id="wyr-key-fields" style="display: grid; grid-template-columns: max-content 26em; gap: 6px 12px; align-items: center"/>
+  <hbox style="margin-top: 10px; align-items: center">
+    <html:button id="wyr-keys-save" onclick="Zotero.WorthYourRead.prefsSave(window)">Save keys</html:button>
+    <html:span id="wyr-keys-status" style="margin-inline-start: 10px"/>
+  </hbox>
+</vbox>

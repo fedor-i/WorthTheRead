@@ -433,6 +433,10 @@ Zotero.WorthYourRead = {
   async startup({ id, rootURI }) {
     this.id = id;
     this.rootURI = rootURI;
+    this.prefPaneID = await Zotero.PreferencePanes.register({
+      pluginID: id, src: rootURI + "content/preferences.xhtml",
+      label: "Worth Your Read", image: rootURI + "content/icon.svg",
+    }).catch(e => Zotero.logError(e));
     this.sectionID = Zotero.ItemPaneManager.registerSection({
       paneID: "worth-your-read",
       pluginID: id,
@@ -543,6 +547,68 @@ Zotero.WorthYourRead = {
     }
     if (this.notifierID) Zotero.Notifier.unregisterObserver(this.notifierID);
     for (const win of Zotero.getMainWindows()) this.removeFromWindow(win);
+  },
+
+  // --- Settings: API keys, shared with the MCP server and web app -----------
+
+  /** Same names and order as config.KEYS on the Python side. */
+  KEY_FIELDS: [
+    ["OPENALEX_API_KEY", "OpenAlex API key", "openalex.org: more searches per day"],
+    ["S2_API_KEY", "Semantic Scholar API key", "semanticscholar.org/product/api: the backup when OpenAlex runs out"],
+    ["CONTACT_EMAIL", "Contact email", "for Crossref and Unpaywall (finds open-access PDFs)"],
+    ["CORE_API_KEY", "CORE API key", "core.ac.uk: repository full text"],
+    ["SPRINGER_API_KEY", "Springer Nature API key", "dev.springernature.com"],
+    ["ELSEVIER_API_KEY", "Elsevier API key", "dev.elsevier.com"],
+    ["ELSEVIER_INSTTOKEN", "Elsevier institutional token", "only with an institutional subscription"],
+  ],
+
+  keysPath() {
+    return PathUtils.join(Client.dataDir(), "keys.json");
+  },
+
+  async readKeys() {
+    try {
+      return await IOUtils.readJSON(this.keysPath());
+    }
+    catch (e) {
+      return {};
+    }
+  },
+
+  async prefsLoad(win) {
+    const doc = win.document;
+    const grid = doc.getElementById("wyr-key-fields");
+    if (!grid || grid.childElementCount) return;
+    const saved = await this.readKeys();
+    for (const [name, label, hint] of this.KEY_FIELDS) {
+      const lab = doc.createElement("label");
+      lab.textContent = label;
+      lab.setAttribute("for", "wyr-key-" + name);
+      const input = doc.createElement("input");
+      Object.assign(input, { id: "wyr-key-" + name, value: saved[name] || "", placeholder: hint,
+                             type: name === "CONTACT_EMAIL" ? "email" : "password" });
+      input.dataset.key = name;
+      input.style.width = "100%";
+      grid.append(lab, input);
+    }
+  },
+
+  async prefsSave(win) {
+    const doc = win.document;
+    const status = doc.getElementById("wyr-keys-status");
+    const data = {};
+    for (const input of doc.querySelectorAll("#wyr-key-fields input[data-key]")) {
+      if (input.value.trim()) data[input.dataset.key] = input.value.trim();
+    }
+    try {
+      await IOUtils.makeDirectory(Client.dataDir(), { createAncestors: true, ignoreExisting: true });
+      await IOUtils.writeJSON(this.keysPath(), data);
+      await IOUtils.setPermissions(this.keysPath(), 0o600);
+      status.textContent = `Saved ${Object.keys(data).length} key(s). Searches use them from now on.`;
+    }
+    catch (e) {
+      status.textContent = "Couldn't save the keys: " + e.message;
+    }
   },
 
   // --- Read: the item-pane section ------------------------------------------
