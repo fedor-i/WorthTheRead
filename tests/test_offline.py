@@ -660,6 +660,9 @@ def test_rate_limit_is_never_reported_as_exhausted(fake_graph, monkeypatch):
     def limited(ids, k):
         raise discover.RateLimited("https://api.openalex.org/works", 1200)
     monkeypatch.setattr(research, "fetch_citing", limited)
+    # The switch to Semantic Scholar re-keys the frontier there; offline, that
+    # call must not reach the network (a real 429 replaced the retry time in CI).
+    monkeypatch.setattr(research, "_s2_rekey", lambda papers: None)
     r = research.snowball(_TOPIC, screen=fake_graph)
     assert r["stopped"] == "rate_limited" and r["retry_after"] == 1200
     assert "exhausted" not in r["summary"].lower() and "20 min" in r["summary"]
