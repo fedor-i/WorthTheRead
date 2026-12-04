@@ -20,8 +20,10 @@ dependencies = [
 
 [project.optional-dependencies]
 bedrock = ["boto3>=1.34.0"]
-web = ["fastapi>=0.110", "uvicorn>=0.27", "jinja2>=3.1"]
-sidecar = ["fastapi>=0.110", "uvicorn>=0.27", "pdfplumber>=0.11"]
+# opentelemetry-api 1.46.0 breaks FastAPI's telemetry middleware (get_logger()
+# TypeError on every request); drop the cap once a fixed release is out.
+web = ["fastapi>=0.110", "opentelemetry-api<1.46", "uvicorn>=0.27", "jinja2>=3.1"]
+sidecar = ["fastapi>=0.110", "opentelemetry-api<1.46", "uvicorn>=0.27", "pdfplumber>=0.11"]
 semantic = ["scikit-learn>=1.3"]   # optional research stage-1 ranking (WYR_SEMANTIC_STAGE1=1)
 
 [project.scripts]
