@@ -903,11 +903,17 @@ def fetch_text(resolved: dict) -> dict:
         except Exception:
             pass
 
-    # 3) Fallback: abstract only (Europe PMC, then Semantic Scholar).
+    # 3) Fallback: abstract only (Europe PMC, then OpenAlex, then Semantic
+    # Scholar). Europe PMC covers biomedicine only; OpenAlex has abstracts for
+    # most other fields (survey methods, education, psychology), which
+    # otherwise came back with no text at all.
     if not out["sections"]:
         if not core:
             core = _epmc_core(resolved)
         abstract = _strip(core.get("abstractText", "")) if core else ""
+        if not abstract and resolved.get("doi"):
+            from .discover import clean_doi, fetch_abstracts
+            abstract = _strip(fetch_abstracts([resolved["doi"]]).get(clean_doi(resolved["doi"]), ""))
         if not abstract and resolved.get("doi"):
             abstract = _s2_abstract(resolved["doi"])
         if abstract:

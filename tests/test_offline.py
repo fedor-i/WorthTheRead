@@ -467,6 +467,20 @@ def test_ask_many_drops_findings_about_the_paper_itself(monkeypatch):
     assert [c["claim"] for c in r["claims"]] == ["Mortality fell by 12%."] * 2
 
 
+def test_ask_many_drops_aims_and_predictions_but_keeps_results(monkeypatch):
+    q = "Metformin lowered all-cause mortality by 12%"
+    def complete(system, user, max_tokens=1500):
+        if system == answer._MERGE_SYSTEM:
+            return "{}"
+        return json.dumps({"claims": [
+            {"claim": "Metformin was predicted to lower mortality.", "quotes": [q]},
+            {"claim": "The study investigated whether metformin affects four indicators of aging.", "quotes": [q]},
+            {"claim": "The study examined metformin and found mortality fell by 12%.", "quotes": [q]}]})
+    monkeypatch.setattr(answer, "_complete", complete)
+    r = answer.ask_many("Does metformin extend life?", [_paper("Trial A", _A_TEXT), _paper("Trial A2", _A_TEXT)])
+    assert [c["claim"] for c in r["claims"]] == ["The study examined metformin and found mortality fell by 12%."] * 2
+
+
 # --- disk cache + sidecar --------------------------------------------------------------
 
 def test_store_roundtrip_skips_failed_fetch(tmp_path, monkeypatch):
@@ -1031,7 +1045,8 @@ def test_deep_search_trims_papers_and_groups_card(monkeypatch):
     seen = {}
     monkeypatch.setattr(server._research, "snowball",
                         lambda q, **kw: seen.update(kw) or fake)
-    out = asyncio.run(server.deep_search("q?", max_rounds=50, max_papers=9999))
+    out = asyncio.run(server.deep_search("q?", max_rounds=50, max_papers=9999, summarize=False))
+    assert "answer" not in out
     assert seen["max_rounds"] == 8 and seen["max_papers"] == 200
     assert out["count"] == 3 and out["rounds"] == 2 and "abstract" not in out["papers"][0]
     card = out["card"]
@@ -1141,3 +1156,53 @@ def test_keys_file_is_shared_and_env_wins(tmp_path, monkeypatch):
     assert config.S2_API_KEY == "fromenv"
     config.save_keys({"CONTACT_EMAIL": ""})               # empty removes
     assert "CONTACT_EMAIL" not in config.saved_keys()
+
+
+def test_openalex_goes_on_without_a_refused_key(monkeypatch):
+    """A saved key OpenAlex refuses (not activated yet) must not break search."""
+    from worth_your_read import config, discover
+    monkeypatch.setenv("WYR_OPENALEX_API_KEY", "pending-key")
+    monkeypatch.setattr(discover, "_refused_key", ["", 0.0])
+    sent = []
+
+    class R:
+        def __init__(self, code):
+            self.status_code = code
+        def json(self):
+            return {"code": "key_not_activated"} if self.status_code == 403 else {"results": [1]}
+        def raise_for_status(self):
+            pass
+
+    def get(url, params, **kw):
+        sent.append("api_key" in params)
+        return R(403 if "api_key" in params else 200)
+
+    monkeypatch.setattr(discover.requests, "get", get)
+    assert discover._get_json(discover.OPENALEX, {"search": "x"}) == {"results": [1]}
+    assert sent == [True, False]
+    discover._get_json(discover.OPENALEX, {"search": "y"})     # refused key not resent
+    assert sent == [True, False, False]
+
+
+def test_deep_search_answers_from_its_top_papers(monkeypatch):
+    import asyncio
+    from worth_your_read import server
+    fake = {"papers": [
+        {"doi": "10.1/paywalled", "title": "A", "relevance": 3, "is_oa": False, "cited_by": 900},
+        {"doi": "10.1/support", "title": "B", "relevance": 2, "is_oa": True, "cited_by": 5000},
+        {"doi": "10.1/open", "title": "C", "relevance": 3, "is_oa": True, "cited_by": 10},
+        {"doi": "10.1/given", "title": "D", "relevance": None, "is_oa": False}],
+        "rounds": [{}, {}], "stopped": "exhausted", "seen": 9, "summary": "4 relevant papers."}
+    monkeypatch.setattr(server._research, "snowball", lambda q, **kw: fake)
+    asked = {}
+    def ask(q, refs, n):
+        asked.update(refs=refs, n=n)
+        return {"summary": "**q?**\n\nShort answer.", "card": "ANSWER CARD", "overview": [],
+                "claims": [], "grounded": 1, "ungrounded": 0}
+    monkeypatch.setattr(server, "ask_across", ask)
+    out = asyncio.run(server.deep_search("q?"))
+    # direct hits and given papers first, open access before paywalled, then supporting
+    assert asked["refs"] == ["10.1/open", "10.1/paywalled", "10.1/given", "10.1/support"]
+    assert out["summary"].startswith("**q?**") and "4 relevant papers." in out["summary"]
+    assert out["card"].startswith("ANSWER CARD") and "Directly on the question" in out["card"]
+    assert out["answer"]["grounded"] == 1

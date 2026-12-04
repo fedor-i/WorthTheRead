@@ -18,12 +18,16 @@ authoritative Crossref / Retraction Watch check at verification time).
 Every network call is best-effort: a provider that errors or rate-limits
 contributes nothing rather than failing the whole search.
 """
+import logging
 import re
+import time
 from concurrent.futures import ThreadPoolExecutor
 
 import requests
 
 from . import config
+
+log = logging.getLogger(__name__)
 
 OPENALEX = "https://api.openalex.org/works"
 CROSSREF = "https://api.crossref.org/works"
@@ -71,10 +75,35 @@ def _get_json(url, params):
     # Polite-pool contact only for OpenAlex/Crossref, and only when configured.
     if config.CONTACT_EMAIL and "mailto" not in params and url in (OPENALEX, CROSSREF):
         params = {**params, "mailto": config.CONTACT_EMAIL}
-    if config.OPENALEX_API_KEY and url == OPENALEX:
-        params = {**params, "api_key": config.OPENALEX_API_KEY}
+    key = config.OPENALEX_API_KEY if url == OPENALEX else ""
+    if key and not (key == _refused_key[0] and time.time() - _refused_key[1] < 600):
+        r = requests.get(url, params={**params, "api_key": key}, headers=_headers(),
+                         timeout=config.HTTP_TIMEOUT)
+        if r.status_code in (401, 403):
+            # A saved key that isn't activated yet (or is wrong) must not break
+            # search: go on without it, and try it again after ten minutes
+            # (it may have been activated meanwhile).
+            _refused_key[:] = [key, time.time()]
+            log.warning("OpenAlex refused the saved API key (%s); continuing without it.",
+                        _error_code(r))
+        else:
+            return _checked(r, url)
     r = requests.get(url, params=params, headers=_headers(),
                      timeout=config.HTTP_TIMEOUT)
+    return _checked(r, url)
+
+
+_refused_key = ["", 0.0]
+
+
+def _error_code(r):
+    try:
+        return r.json().get("code") or f"HTTP {r.status_code}"
+    except ValueError:
+        return f"HTTP {r.status_code}"
+
+
+def _checked(r, url):
     if r.status_code == 429:
         try:
             wait = int(r.headers.get("retry-after", "60"))

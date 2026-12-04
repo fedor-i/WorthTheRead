@@ -62,8 +62,10 @@ mcp = FastMCP("worth-your-read", instructions=(
     "7. pdf_links(references) returns open-access PDF links for papers "
     "(links only, nothing downloaded).\n"
     "8. deep_search(question) snowballs the citation graph for a thorough "
-    "literature search, screening each round with the model (slow, minutes); "
-    "find_sources is the quick, model-free search."))
+    "literature search, screening each round with the model, then answers the "
+    "question from its best papers with checked quotes (slow, minutes; "
+    "summarize=False for the list only); find_sources is the quick, "
+    "model-free search."))
 
 
 async def _sample(ctx, system: str, user: str, max_tokens: int) -> str:
@@ -500,7 +502,7 @@ _DEEP_KEEP = ("doi", "title", "year", "relevance", "cited_core", "round", "suppo
 
 @mcp.tool()
 async def deep_search(question: str, seed_dois: list = None, max_rounds: int = 8,
-                      max_papers: int = 100) -> dict:
+                      max_papers: int = 100, summarize: bool = True) -> dict:
     """Deep literature search: snowball the citation graph from a question.
 
     Finds seed papers for the question in OpenAlex, then each round follows the
@@ -517,11 +519,17 @@ async def deep_search(question: str, seed_dois: list = None, max_rounds: int = 8
     supporting evidence, cited_core = cited by many accepted papers. Feed the
     DOIs to verify_claim, ask_papers or pdf_links.
 
+    With summarize (the default) it then answers the question from the best
+    papers found, as ask_papers does: each finding quoted from a paper and the
+    quote checked word for word. That adds several minutes; pass
+    summarize=False for the paper list alone.
+
     Args:
         question: the research question.
         seed_dois: start from these papers instead of a search ("find similar").
         max_rounds: stop after this many citation rounds.
         max_papers: stop once this many relevant papers are accepted.
+        summarize: also write a quoted, checked answer from the top papers.
     """
     try:
         res = await asyncio.to_thread(
@@ -536,7 +544,31 @@ async def deep_search(question: str, seed_dois: list = None, max_rounds: int = 8
            "rounds": max(0, len(res["rounds"]) - 1), "seen": res["seen"],
            "papers": papers, "summary": res["summary"]}
     out["card"] = _render.deep_search_card(out)
+    if summarize and papers:
+        try:
+            ans = await asyncio.to_thread(ask_across, question, summary_refs(papers),
+                                          SUMMARY_PAPERS)
+            out["answer"] = {k: ans.get(k) for k in ("overview", "claims", "confidence",
+                                                      "band", "grounded", "ungrounded",
+                                                      "skipped", "papers")}
+            out["summary"] = ans["summary"] + "\n\n" + res["summary"]
+            out["card"] = ans["card"] + "\n\n---\n\n" + out["card"]
+        except Exception as e:
+            out["answer_error"] = f"{type(e).__name__}: {e}"
     return out
+
+
+SUMMARY_PAPERS = 8     # papers read for deep_search's answer
+
+
+def summary_refs(papers: list, n: int = SUMMARY_PAPERS) -> list:
+    """DOIs to read for a deep search's answer: papers named in the question
+    and direct hits first, then supporting ones; open access (full text) and
+    the most cited first. Half again as many as will be read, since some
+    papers can't be loaded."""
+    rank = lambda p: (p.get("relevance") not in (None, 3), p.get("relevance") != 2,
+                      not p.get("is_oa"), -(p.get("cited_by") or 0))
+    return [p["doi"] for p in sorted((p for p in papers if p.get("doi")), key=rank)][:n + n // 2]
 
 
 @mcp.tool()
@@ -770,6 +802,9 @@ async def audit_paper(reference: str, max_claims: int = 8,
     return out
 
 
+LOAD_WORKERS = 6       # papers loaded at once by ask_across
+
+
 def ask_across(question: str, references: list = None, max_papers: int = 6,
                depth: str = "standard", progress=None) -> dict:
     """Answer a question from several papers (answer.ask_many): each paper is
@@ -779,13 +814,21 @@ def ask_across(question: str, references: list = None, max_papers: int = 6,
     refs = [r for r in (references or []) if str(r).strip()]
     if not refs:
         refs = [s["doi"] for s in find_sources(question, limit=max_papers)["sources"] if s.get("doi")]
-    papers, left_out = [], []
-    for ref in refs:
+    def load(ref):
         try:
             resolved = _resolve.resolve(ref)
-            fetched = _fetch.fetch_text(resolved)
+            return ref, resolved, _fetch.fetch_text(resolved), None
         except Exception as e:
-            left_out.append({"label": ref, "key": "", "reason": f"load_failed: {type(e).__name__}"})
+            return ref, None, None, e
+
+    # A paper with no free text tries every source before giving up (1-2 min),
+    # so papers load side by side; results keep the order of `refs`.
+    with ThreadPoolExecutor(max_workers=LOAD_WORKERS) as pool:
+        loaded = list(pool.map(load, refs))
+    papers, left_out = [], []
+    for ref, resolved, fetched, err in loaded:
+        if err is not None:
+            left_out.append({"label": ref, "key": "", "reason": f"load_failed: {type(err).__name__}"})
             continue
         title = re.sub(r"<[^>]+>", "", resolved.get("title") or "").strip()   # Crossref keeps <i> etc.
         papers.append({"label": title or ref, "key": "", "pages": [],

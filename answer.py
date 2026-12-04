@@ -27,8 +27,13 @@ language, in the order a reader needs them. For EACH claim give the passage(s) \
 from the paper that establish it, copied VERBATIM, word for word, including \
 numbers. Prefer RESULTS and CONCLUSION passages over the abstract. Keep \
 numbers, units, populations and caveats exactly as the paper states them; do \
-not generalize beyond the passage. If the paper does not address part of the \
-question, say so in "not_addressed" instead of guessing.
+not generalize beyond the passage. Give only claims that help answer the \
+question: a study's sample, design or limitations go into the claim they \
+qualify, not into claims of their own, unless the question asks about them. \
+Unless the question asks for it, what a study set out to test or predicted \
+is not a finding: give what it found, or nothing. If \
+the paper does not address part of the question, say so in "not_addressed" \
+instead of guessing.
 
 Return ONLY a JSON object: {"claims": [{"claim": "...", "quotes": ["..."]}], \
 "not_addressed": ["..."]}"""
@@ -218,6 +223,24 @@ _META_CLAIM = re.compile(
     r"\b(?:the|this) (?:study|paper|article|text|excerpt|authors?|review|abstract)\b[^.]*?"
     r"\b(?:does|do|did)(?: not|n't)(?: explicitly| directly| clearly)?"
     r" (?:state|mention|specify|say|address|discuss|provide|report|describe|identify)\b", re.I)
+
+
+# A per-paper "finding" that only says what a study set out to do or predicted
+# ("Later questions were predicted to raise item nonresponse", "The objectives
+# were to investigate..."): a local model writes these from abstracts despite
+# the prompt, and the overview then states the prediction as a result. A
+# sentence that also reports a result is kept.
+_AIM_CLAIM = re.compile(
+    r"\b(?:was|were|is|are) (?:predicted|hypothesi[sz]ed)\b"
+    r"|^(?:the|this|our|its) (?:study|paper|research|article|authors?|objectives?|aims?|"
+    r"purpose|goal|work)s? (?:(?:was|were|is|are) )?(?:to )?(?:investigat|examin|assess|"
+    r"test|explor|evaluat|re-?evaluat|focus|aim|stud|analy[sz]|survey)", re.I)
+_RESULT_WORDS = re.compile(r"\b(?:found|find|finds|show(?:s|ed|n)?|reveal|indicat(?:e|es|ed|ing)\b|demonstrat|"
+                           r"result(?:s|ed)?|significant|led to)", re.I)
+
+
+def _aim_only(claim: str) -> bool:
+    return bool(_AIM_CLAIM.search(claim)) and not _RESULT_WORDS.search(claim)
 
 
 def _refs(refs, items: list, found: list) -> set:
@@ -511,7 +534,10 @@ these claims; never add outside knowledge.
 
 Write plain prose, from 3 sentences up to MAX SENTENCES. The first sentence \
 answers the question directly: yes, no, it depends or not settled, or the main \
-value or place when the question asks how much or where. Then cover the \
+value or place when the question asks how much or where. If no claim answers \
+the question itself, the first sentence says so and names the closest thing \
+the claims do show (a related population, measure or outcome). Never open with \
+a study's sample, method or limitation. Then cover the \
 distinct main points the claims make (a mechanism, factor or result each), one \
 per sentence, most important first, so that together the sentences touch every \
 major theme of the claims. For each point say what it does or what was found, \
@@ -663,7 +689,7 @@ def _map(question: str, chosen: list, report, depth: str = "standard") -> tuple:
                 quotes = [q["text"] for q in c["quotes"] if q["verified"]]
                 if _META_CLAIM.search(c["claim"]):
                     gaps.append(c["claim"])
-                elif quotes:
+                elif quotes and not _aim_only(c["claim"]):
                     found.append((n, c["claim"], quotes))
             gaps += r["not_addressed"]
         except Exception as e:

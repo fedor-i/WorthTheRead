@@ -119,7 +119,7 @@ and drop `WYR_USE_BEDROCK`.
   short answer.
   No references: `find_sources` picks them. Slow (a model call per paper), so
   it runs on the server's backend (API key, Bedrock or Ollama), not sampling.
-- **`deep_search(question, seed_dois=None, max_rounds=8, max_papers=100)`** —
+- **`deep_search(question, seed_dois=None, max_rounds=8, max_papers=100, summarize=True)`** —
   the Zotero plugin's *Research* search: seeds from all four search providers,
   then snowballs the citation graph (OpenAlex references and citing papers)
   round by round, screening each new paper's title and abstract 0–3 against the
@@ -129,7 +129,11 @@ and drop `WYR_USE_BEDROCK`.
   makes model calls, so set `WYR_SCREEN_MODEL` to run just that step on a
   cheaper or local model: an API or Bedrock model id, or a local one such as
   `ollama:gemma4:e4b` (scoring titles and abstracts is an easy task, so a small
-  model is enough). `find_sources` is the quick, model-free search.
+  model is enough). Then, unless `summarize=False`, it answers the question as
+  `ask_papers` does from the best papers found (direct hits first, open access
+  and most cited preferred; 8 read): each finding quoted and checked, with a
+  short answer on top. That adds several minutes. `find_sources` is the quick,
+  model-free search.
 - **`pdf_links(references)`** — open-access PDF links for up to 25 papers
   (DOI / PMID / PMCID / URL), from OpenAlex, Semantic Scholar and Unpaywall
   (with `WYR_CONTACT_EMAIL`), plus each paper's DOI and PubMed Central page.
@@ -143,7 +147,7 @@ and drop `WYR_USE_BEDROCK`.
 | --- | --- |
 | Discover sources | OpenAlex + Crossref + Europe PMC + Semantic Scholar (parallel, keyless) + citation-trail round, deduped by DOI, trust-ranked, retractions dropped |
 | Resolve link + retraction check | Crossref (`updated-by` field) + NCBI ID Converter |
-| Fetch real results | PMC BioC JSON → Europe PMC XML → preprint HTML (bioRxiv/medRxiv, then arXiv/ar5iv) → OA-publisher HTML → **OA PDF** (OpenAlex/Crossref/Semantic Scholar/Unpaywall, parsed with pypdf) → abstract (Europe PMC, then Semantic Scholar). PMCID recovered via Europe PMC when NCBI didn't link it |
+| Fetch real results | PMC BioC JSON → Europe PMC XML → preprint HTML (bioRxiv/medRxiv, then arXiv/ar5iv) → OA-publisher HTML → **OA PDF** (OpenAlex/Crossref/Semantic Scholar/Unpaywall, parsed with pypdf) → abstract (Europe PMC, then OpenAlex, then Semantic Scholar). PMCID recovered via Europe PMC when NCBI didn't link it |
 | Judge | Claude (forced structured output) |
 | Anti-hallucination guard | every quote must be found in the source text (tolerant of PDF extraction noise), else the verdict is forced to INSUFFICIENT |
 
